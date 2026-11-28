@@ -82,7 +82,8 @@ export async function generateObject<T extends z.ZodType>({
 }): Promise<z.infer<T>> {
   const baseUrl = getAiBaseUrl();
   if (!baseUrl) {
-    throw new Error('AI service is not configured. Add EXPO_PUBLIC_AI_API_URL to the build.');
+    // Never surface configuration details to the user; callers fall back locally.
+    throw new AiRequestError('AI estimates are unavailable right now.', false);
   }
 
   const body = JSON.stringify({ messages, schema: z.toJSONSchema(schema) });

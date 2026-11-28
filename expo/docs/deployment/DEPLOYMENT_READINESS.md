@@ -8,8 +8,12 @@ Run from `expo/` before every release:
 npm install --legacy-peer-deps
 npx tsc --noEmit
 npm run lint
-npm run validate:final
+npm run validate:final        # includes the feature regression suite
+npm run test:regression       # feature regression suite on its own
 ```
+
+`docs/qa/FEATURE_INVENTORY.md` records every feature, its test coverage and its
+verification status. Keep it current when a feature is added, repaired or removed.
 
 ## Required Build-Time Environment
 
@@ -30,6 +34,14 @@ must never ship in the bundle or carry an `EXPO_PUBLIC_` prefix. The server has 
 dependencies — run `node backend/ai/server.mjs` on any Node host, expose it over
 HTTPS, and point `EXPO_PUBLIC_AI_API_URL` at its origin. `GET /health` reports
 whether a key is configured.
+
+`eas.json` selects an EAS environment per build profile (`development`, `preview`,
+`production`). Create `EXPO_PUBLIC_AI_API_URL` in each of those environments (EAS
+dashboard → Environment variables, or `eas env:create`) with the HTTPS origin of the
+hosted proxy. Expo inlines the value at build time, so a build made before the
+variable existed keeps the old value. Without it the app still runs: the workout
+screen falls back to a standard MET estimate and the food screens ask the user to
+enter nutrition manually — no environment variable names are shown to users.
 
 ## Supabase Schema
 
