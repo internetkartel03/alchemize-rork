@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { View, StyleSheet, TextInput, Text, ScrollView, Alert, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native';
 import { TouchableOpacity } from '@/components/HapticTouchable';
 import { useRouter } from 'expo-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Sparkles, Zap, X, ChevronLeft } from 'lucide-react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Sparkles, Zap, ChevronLeft } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { z } from 'zod';
 import { generateObject } from '@/lib/ai';
 import { workoutTemplatesDb, workoutSessionsDb, normalizedMetricsDb } from '@/lib/db/fitness';
-import { estimateCalories } from '@/lib/fitness';
+import { userNutritionProfileDb } from '@/lib/db/food';
+import { estimateCalories, estimateCaloriesMet } from '@/lib/fitness';
+import { sendWorkoutToAppleHealth } from '@/lib/healthkit';
 import type { WorkoutSession, WorkoutTemplate } from '@/types';
 
 const CalorieEstimateSchema = z.object({
@@ -45,9 +47,19 @@ export default function AddWorkoutScreen() {
   const [duration, setDuration] = useState('');
   const [notes, setNotes] = useState('');
   const [workoutDescription, setWorkoutDescription] = useState('');
+  const [calories, setCalories] = useState('');
   const [aiCalories, setAiCalories] = useState<number | null>(null);
   const [aiExplanation, setAiExplanation] = useState<string | null>(null);
   const [aiConfidence, setAiConfidence] = useState<'low' | 'medium' | 'high' | null>(null);
+  const [aiFallback, setAiFallback] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+
+  // Body weight makes both the AI prompt and the local MET estimate more accurate.
+  const { data: nutritionProfile } = useQuery({
+    queryKey: ['nutritionProfile'],
+    queryFn: () => userNutritionProfileDb.get(),
+  });
+  const weightKg = nutritionProfile?.weight && nutritionProfile.weight > 0 ? nutritionProfile.weight : null;
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -58,7 +70,13 @@ export default function AddWorkoutScreen() {
 
       const category = WORKOUT_TYPE_MAP[type];
       const intensity = WORKOUT_TYPE_INTENSITY[type];
-      const calories = aiCalories ?? estimateCalories(durationNum, intensity);
+      // Priority: AI estimate, then a typed figure, then the local duration/intensity estimate.
+      const enteredCalories = parseInt(calories, 10);
+      const caloriesBurned =
+        aiCalories ??
+        (!isNaN(enteredCalories) && enteredCalories > 0
+          ? enteredCalories
+          : estimateCalories(durationNum, intensity));
 
       const templateId = `manual-${Date.now()}`;
       const template: WorkoutTemplate = {
@@ -81,7 +99,7 @@ export default function AddWorkoutScreen() {
         endedAt: now,
         durationMinutes: durationNum,
         completed: true,
-        caloriesEstimate: calories,
+        caloriesEstimate: caloriesBurned,
         source: 'manual',
       };
 
@@ -96,7 +114,7 @@ export default function AddWorkoutScreen() {
           id: existingMetric.id,
           date: dateStr,
           activeMinutes: durationNum,
-          caloriesActive: calories,
+          caloriesActive: caloriesBurned,
           steps: 0,
           source: 'workout',
           deviceType: 'none',
@@ -106,12 +124,15 @@ export default function AddWorkoutScreen() {
           id: `metric-${Date.now()}`,
           date: dateStr,
           activeMinutes: durationNum,
-          caloriesActive: calories,
+          caloriesActive: caloriesBurned,
           steps: 0,
           source: 'workout',
           deviceType: 'none',
         });
       }
+
+      // Mirror the finished workout to Apple Health when the user has it on.
+      await sendWorkoutToAppleHealth(session);
 
       return session;
     },
@@ -132,7 +153,7 @@ export default function AddWorkoutScreen() {
   const estimateCaloriesMutation = useMutation({
     mutationFn: async () => {
       if (!workoutDescription.trim() || !duration) return null;
-      
+
       const result = await generateObject({
         messages: [
           {
@@ -141,7 +162,7 @@ export default function AddWorkoutScreen() {
 
 Workout Type: ${type}
 Duration: ${duration} minutes
-Description: ${workoutDescription}
+Description: ${workoutDescription}${weightKg ? `\nBody weight: ${Math.round(weightKg)} kg` : ''}
 
 Provide an estimated calorie burn based on this information. Consider typical metabolic rates and exercise intensity. If the description mentions specific exercises, use those to refine the estimate.`,
           },
@@ -155,16 +176,31 @@ Provide an estimated calorie burn based on this information. Consider typical me
         setAiCalories(data.estimatedCalories);
         setAiExplanation(data.explanation);
         setAiConfidence(data.confidence);
+        setAiFallback(false);
+        setAiNotice(null);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     },
     onError: (error) => {
       console.error('AI estimation error:', error);
-      Alert.alert('Estimation Failed', 'Could not estimate calories. Please try again or enter manually.');
+      // AI is optional: fall back to a standard MET calculation so the user can
+      // still log the workout. The card and notice say it is a local estimate.
+      const durationNum = parseInt(duration, 10);
+      if (!isNaN(durationNum) && durationNum > 0) {
+        setAiCalories(estimateCaloriesMet(durationNum, WORKOUT_TYPE_INTENSITY[type], weightKg ?? undefined));
+        setAiConfidence('low');
+        setAiExplanation('Standard estimate from duration, intensity and body weight — not personalized by AI.');
+        setAiFallback(true);
+        setAiNotice('AI estimates are unavailable right now. Showing a standard estimate you can edit.');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
+      setAiNotice('Could not estimate calories. Add a duration or enter the calories manually.');
     },
   });
 
   const handleSave = () => {
+    if (createMutation.isPending) return;
     if (!duration.trim() || isNaN(parseInt(duration)) || parseInt(duration) <= 0) {
       Alert.alert('Error', 'Please enter a valid duration in minutes');
       return;
@@ -220,6 +256,8 @@ Provide an estimated calorie burn based on this information. Consider typical me
             setAiCalories(null);
             setAiExplanation(null);
             setAiConfidence(null);
+            setAiFallback(false);
+            setAiNotice(null);
           }}
           placeholder="e.g. 'Running on treadmill at 6mph with 2% incline' or '3 sets of 10 squats, deadlifts, and bench press'"
           placeholderTextColor="#555"
@@ -245,17 +283,25 @@ Provide an estimated calorie burn based on this information. Consider typical me
           </TouchableOpacity>
         )}
 
+        {aiNotice && (
+          <View style={styles.aiNotice}>
+            <Text style={styles.aiNoticeText}>{aiNotice}</Text>
+          </View>
+        )}
+
         {aiCalories !== null && (
           <View style={styles.aiResultCard}>
             <View style={styles.aiResultHeader}>
               <Zap size={18} color="#f59e0b" />
-              <Text style={styles.aiResultTitle}>AI Estimated Calories</Text>
+              <Text style={styles.aiResultTitle}>
+                {aiFallback ? 'Estimated Calories' : 'AI Estimated Calories'}
+              </Text>
               <View style={[
                 styles.confidenceBadge,
                 aiConfidence === 'high' ? styles.confidenceHigh :
                 aiConfidence === 'medium' ? styles.confidenceMedium : styles.confidenceLow
               ]}>
-                <Text style={styles.confidenceText}>{aiConfidence}</Text>
+                <Text style={styles.confidenceText}>{aiFallback ? 'local' : aiConfidence}</Text>
               </View>
             </View>
             <Text style={styles.aiCaloriesValue}>{aiCalories} cal</Text>
@@ -268,12 +314,26 @@ Provide an estimated calorie burn based on this information. Consider typical me
                 setAiCalories(null);
                 setAiExplanation(null);
                 setAiConfidence(null);
+                setAiFallback(false);
               }}
             >
               <Text style={styles.clearEstimateText}>Clear & Enter Manually</Text>
             </TouchableOpacity>
           </View>
         )}
+
+        <Text style={styles.label}>Calories Burned (optional)</Text>
+        <TextInput
+          style={styles.input}
+          value={calories}
+          onChangeText={setCalories}
+          placeholder="Leave blank for an estimate"
+          placeholderTextColor="#666"
+          keyboardType="number-pad"
+        />
+        <Text style={styles.sublabel}>
+          Enter your own figure, or leave it blank and Alchemize estimates from duration and intensity.
+        </Text>
 
         <Text style={styles.label}>Additional Notes (optional)</Text>
         <TextInput
@@ -378,6 +438,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600' as const,
     color: '#fff',
+  },
+  aiNotice: {
+    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 12,
+  },
+  aiNoticeText: {
+    fontSize: 13,
+    color: '#c4b5fd',
+    lineHeight: 18,
   },
   aiResultCard: {
     backgroundColor: 'rgba(245, 158, 11, 0.1)',

@@ -12,6 +12,7 @@
     "validate:health": "node scripts/repo-health-check.js",
     "validate:production": "node scripts/production-preflight.js",
     "validate:final": "node scripts/final-validation.js",
+    "test:regression": "node --experimental-strip-types scripts/regression-check.mjs",
     "ci:local": "npm run validate:final && npx expo-doctor && npm run lint",
     "ci:audit": "npm audit --audit-level=moderate"
   },
