@@ -172,15 +172,17 @@ test('parseTime rejects invalid values', () => {
 });
 
 // ── Feature wiring ──────────────────────────────────────────────────────────
-test('AI workout estimator is wired to the AI service and has a local fallback', () => {
+test('AI workout estimator uses Rork AI Cloud and has a local fallback', () => {
   expectWiring('app/fitness/add.tsx', [
     'generateObject',
     'Get AI Calorie Estimate',
     'estimateCaloriesMet',
     'createMutation.isPending',
   ]);
-  expectWiring('lib/ai.ts', ['EXPO_PUBLIC_AI_API_URL', '/api/ai/object']);
-  expectWiring('backend/ai/server.mjs', ['/api/ai/object', '/health', 'AI_API_KEY', 'isRateLimited']);
+  expectWiring('lib/ai.ts', ['@rork-ai/toolkit-sdk', 'generateRorkObject']);
+  expectWiring('package.json', ['"@rork-ai/toolkit-sdk"']);
+  assert.doesNotMatch(read('lib/ai.ts'), /EXPO_PUBLIC_AI_API_URL|\/api\/ai\/object/);
+  assert.doesNotMatch(read('.env.example'), /EXPO_PUBLIC_AI_API_URL/);
 });
 
 test('AI meal description entry exists in the calorie tracker', () => {
