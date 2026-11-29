@@ -195,14 +195,18 @@ test('AI meal description entry exists in the calorie tracker', () => {
   ]);
 });
 
-test('food photo recognition screen exists and saves a camera entry', () => {
+test('food photo recognition sends the captured image through the AI adapter', () => {
   expectWiring('app/calorie/photo.tsx', [
     'CameraView',
     'launchImageLibraryAsync',
-    'generateObject',
+    'startAnalysis(photo.base64)',
+    'generateObject({',
+    "{ type: 'image', image: imageBase64 }",
+    'schema: FoodPhotoSchema',
     "sourceType: 'camera'",
     'sendFoodLogToAppleHealth',
   ]);
+  expectWiring('lib/ai.ts', ['generateRorkObject({ messages, schema })']);
 });
 
 test('barcode scanning still works and links to the photo mode', () => {
