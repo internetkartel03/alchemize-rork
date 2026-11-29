@@ -9,13 +9,13 @@ Verification status uses:
 - **VERIFIED (automated)** — covered by `npm run test:regression` and/or checked in
   the running app during the repair pass.
 - **DEVICE REQUIRED** — needs a physical iPhone (HealthKit, camera, notifications).
-- **BLOCKED** — needs a value or account only the owner can supply (e.g. the
-  production AI proxy URL).
+- **BLOCKED** — needs a value or account only the owner can supply (e.g. Rork AI
+  Cloud access or available project credits).
 
 | Feature | Expected behaviour | Implementation | Test coverage | Verification status | Known limitations |
 | --- | --- | --- | --- | --- | --- |
 | Sign-in / Apple sign-in | Email + Apple sign-in, persistent session | `app/auth.tsx`, `contexts/auth-context.tsx`, `lib/supabase.ts` | regression wiring, manual | Not re-verified this pass (auth-gated) | Apple provider must be enabled in Supabase |
-| AI workout calorie estimate | Describe a workout, get a calorie estimate, edit it, save the workout | `app/fitness/add.tsx`, `lib/ai.ts`, `backend/ai/server.mjs` | `test:regression` (wiring + fallback) | Automated wiring verified; live AI round-trip not exercised from the sandbox | Needs `EXPO_PUBLIC_AI_API_URL` in each EAS environment; falls back to a MET estimate when AI is unavailable |
+| AI workout calorie estimate | Describe a workout, get a calorie estimate, edit it, save the workout | `app/fitness/add.tsx`, `lib/ai.ts`, `@rork-ai/toolkit-sdk` | `test:regression` (Rork SDK wiring + fallback) | Automated wiring verified; live AI round-trip not exercised from the sandbox | Uses Rork AI Cloud; no custom URL or provider key is required; calls consume Rork credits; falls back to a MET estimate when AI is unavailable |
 | Manual calorie burn entry | Type calories for a workout | `app/fitness/add.tsx` | regression wiring | Automated wiring verified | — |
 | AI food description | Describe a meal in words, review items, edit values, save | `app/calorie/add.tsx` | `test:regression` | Automated wiring verified; live AI round-trip not exercised | Estimates are labelled as estimates; item list is read-only, values editable below |
 | AI food photo | Take or choose a photo, review recognised foods, edit, save | `app/calorie/photo.tsx` | `test:regression` | Automated wiring verified; camera path needs a device | Requires camera permission; web preview shows the permission prompt |
@@ -33,7 +33,7 @@ Verification status uses:
 
 `npm run test:regression` (also part of `npm run validate:final`) fails the build if:
 
-- the AI estimator, AI client or AI proxy is removed or disconnected,
+- the AI estimator, Rork AI Cloud adapter, or local workout fallback is removed or disconnected,
 - the AI meal-description or food-photo entry points disappear,
 - barcode scanning loses its scanner or its food lookup,
 - the HealthKit sync report or per-stream failure handling is removed,
